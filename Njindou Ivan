@@ -1,1 +1,34 @@
-Travail 
+ import sqlite3
+
+def unpaid_students(conn):
+    conn.row_factory = sqlite3.Row
+    return [dict(r) for r in conn.execute(UNPAID_SQL)]
+
+def already_notified(conn, student_id, kind):
+    row = conn.execute(
+        "SELECT 1 FROM notifications WHERE student_id=? AND kind=?",
+        (student_id, kind)).fetchone()
+    return row is not None
+
+def record_notification(conn, student_id, kind, today, subject, body):
+    conn.execute(
+        "INSERT INTO notifications(student_id, kind, sent_at, subject, body) "
+        "VALUES (?,?,?,?,?)",
+        (student_id, kind, today.isoformat(), subject, body))
+    conn.commit()
+
+def run_once(conn, cfg, sender, today):
+    due = reminder_due(cfg, today)               # 1. quel rappel aujourd'hui ?
+    if due is None:
+        return 0
+    kind, d = due
+    facts = facts_sentence(d, cfg.due_date)      # 2. que dire sur les jours ?
+    sent = 0
+    for s in unpaid_students(conn):              # 3. à qui ? (lecture en base)
+        if already_notified(conn, s["id"], kind):
+            continue                             # 4. pas de doublon
+        subject, body = build_message(s, facts, d)   # 5. rédaction (gabarit puis IA)
+        sender.send(s["email"], subject, body)   # 6. envoi par email
+        record_notification(conn, s["id"], kind, today, subject, body)  # 7. mémoire
+        sent += 1
+    return sent
